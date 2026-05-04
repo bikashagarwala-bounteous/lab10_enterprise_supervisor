@@ -1,0 +1,12 @@
+google-genai
+fastapi
+uvicorn[standard]
+httpx
+motor
+pymongo
+redis[hiredis]
+locust
+python-dotenv
+tenacity
+pydantic
+structlog

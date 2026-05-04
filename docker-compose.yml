@@ -1,0 +1,97 @@
+
+x-common-env: &common-env
+  GOOGLE_API_KEY: ${GOOGLE_API_KEY}
+  GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+  MONGO_URI: ${MONGO_URI}
+  MONGO_DB: ${MONGO_DB:-enterprise_agents}
+  REDIS_URL: redis://redis:6379/0
+  CODE_EXECUTOR_URL: http://code-executor:8001
+  CODE_EXECUTOR_TIMEOUT: ${CODE_EXECUTOR_TIMEOUT:-30}
+  CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-300}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  MAX_ITERATIONS: ${MAX_ITERATIONS:-5}
+  RATE_LIMIT_RPM: ${RATE_LIMIT_RPM:-30}
+
+services:
+  supervisor-api:
+    build:
+      context: .
+      dockerfile: supervisor/Dockerfile
+    container_name: supervisor_api
+    ports:
+      - "8000:8000"
+    environment:
+      <<: *common-env
+    depends_on:
+      redis:
+        condition: service_healthy
+      code-executor:
+        condition: service_healthy
+    restart: unless-stopped
+    volumes:
+      - ./logs:/app/logs
+
+  code-executor:
+    build:
+      context: .
+      dockerfile: code_executor/Dockerfile
+    container_name: code_executor
+    ports:
+      - "8001:8001"
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  streamlit:
+    build:
+      context: .
+      dockerfile: streamlit/Dockerfile
+    container_name: streamlit_ui
+    ports:
+      - "8501:8501"
+    environment:
+      API_BASE_URL: http://supervisor-api:8000
+    depends_on:
+      supervisor-api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.2-alpine
+    container_name: redis
+    ports:
+      - "6379:6379"
+    command: >
+      redis-server
+      --appendonly yes
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+volumes:
+  redis_data:
+
+networks:
+  default:
+    name: enterprise_agents_net
